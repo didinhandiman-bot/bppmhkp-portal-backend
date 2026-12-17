@@ -1,5 +1,6 @@
 import ExportRepository from '../repositories/smkhpRepository.js';
 import UptMasterService from './uptMasterService.js';
+import { groupProduct } from '../utils/exportGrouping.js';
 import { TRANSACTION_UPT_CODE_COLUMN, TRANSACTION_UPT_NAME_COLUMN } from '../utils/uptCode.js';
 
 class ExportService {
@@ -217,6 +218,95 @@ class ExportService {
         sharePersentase: share,
       };
     });
+  }
+
+  /**
+   * Top komoditas + top trader berdasarkan nilai ekspor Rupiah.
+   *
+   * Komoditas di-bucket lebih dulu dengan `groupProduct` agar variasi ejaan
+   * `kel_ikan` (mis. "Udang Vaname" dan "Udang Windu") tampil sebagai satu
+   * label yang sama dengan tab matriks. Pangsa pasar dihitung terhadap total
+   * nilai top-N yang dikembalikan, konsisten dengan `getTopDestinations`.
+   * Pembagian selalu dijaga agar total 0 menghasilkan share 0, bukan NaN.
+   *
+   * @param {Object} filters Filter aktif (tanggal, UPT, negara tujuan).
+   * @param {number} limit Jumlah entitas teratas untuk masing-masing daftar.
+   * @returns {Promise<Object>} `{ periode, topKomoditas, topTrader }`.
+   */
+  static async getTopCommoditiesTraders(filters = {}, limit = 5) {
+    const safeLimit = Math.min(20, Math.max(1, Number(limit) || 5));
+
+    const [commodityRows, traderRows] = await Promise.all([
+      ExportRepository.getTopCommodities(filters),
+      ExportRepository.getTopTraders(filters, safeLimit),
+    ]);
+
+    const commodityBuckets = new Map();
+
+    for (const row of commodityRows) {
+      const nama = groupProduct(row.kel_ikan);
+      if (!nama) continue;
+
+      const current = commodityBuckets.get(nama) ?? {
+        nama,
+        totalNettoKg: 0,
+        totalNilaiRupiah: 0,
+      };
+      current.totalNettoKg += Number(row.totalNettoKg) || 0;
+      current.totalNilaiRupiah += Number(row.totalNilaiRupiah) || 0;
+      commodityBuckets.set(nama, current);
+    }
+
+    const rankedCommodities = Array.from(commodityBuckets.values())
+      .sort((a, b) => b.totalNilaiRupiah - a.totalNilaiRupiah || a.nama.localeCompare(b.nama))
+      .slice(0, safeLimit);
+
+    const totalNilaiKomoditas = rankedCommodities.reduce(
+      (sum, item) => sum + item.totalNilaiRupiah,
+      0
+    );
+
+    const topKomoditas = rankedCommodities.map((item) => ({
+      nama: item.nama,
+      totalNilaiRupiah: item.totalNilaiRupiah,
+      totalNettoKg: item.totalNettoKg,
+      totalNettoTon: ExportService.#kgToTon(item.totalNettoKg),
+      sharePersentase:
+        totalNilaiKomoditas > 0
+          ? ExportService.#round2((item.totalNilaiRupiah / totalNilaiKomoditas) * 100)
+          : 0,
+    }));
+
+    const rankedTraders = traderRows.map((row) => ({
+      kode_trader: String(row.kode_trader ?? ''),
+      nama_trader: String(row.nama_trader ?? ''),
+      totalNilaiRupiah: Number(row.totalNilaiRupiah) || 0,
+      totalNettoKg: Number(row.totalNettoKg) || 0,
+      totalNettoTon: ExportService.#kgToTon(row.totalNettoKg),
+      totalDokumenAju: Number(row.totalDokumenAju) || 0,
+    }));
+
+    const totalNilaiTrader = rankedTraders.reduce(
+      (sum, item) => sum + item.totalNilaiRupiah,
+      0
+    );
+
+    const topTrader = rankedTraders.map((item) => ({
+      ...item,
+      sharePersentase:
+        totalNilaiTrader > 0
+          ? ExportService.#round2((item.totalNilaiRupiah / totalNilaiTrader) * 100)
+          : 0,
+    }));
+
+    return {
+      periode: {
+        startDate: filters.startDate ?? null,
+        endDate: filters.endDate ?? null,
+      },
+      topKomoditas,
+      topTrader,
+    };
   }
 
   /**

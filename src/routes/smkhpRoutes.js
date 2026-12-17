@@ -26,7 +26,13 @@ router.get('/monthly-trends', ExportController.getMonthlyTrends);
 router.get('/top-destinations', ExportController.getTopDestinations);
 
 /**
- * GET /api/v1/exports/commodity-analytics
+ * GET /api/v1/pascapanen/smkhp/top-commodities-traders
+ * Top komoditas dan trader berdasarkan nilai ekspor (opsional ?limit=5)
+ */
+router.get('/top-commodities-traders', ExportController.getTopCommoditiesTraders);
+
+/**
+ * GET /api/v1/pascapanen/smkhp/commodity-analytics
  * Analisis komoditas: tawar/laut, konsumsi, top kel_ikan
  */
 router.get('/commodity-analytics', ExportController.getCommodityAnalytics);

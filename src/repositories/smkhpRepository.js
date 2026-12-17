@@ -335,6 +335,74 @@ class ExportRepository {
   }
 
   /**
+   * Agregat nilai & tonase per `kel_ikan` mentah untuk kartu Top Komoditas.
+   *
+   * Pengelompokan label (mis. "Udang Vaname" + "Udang Windu" → "Udang")
+   * dilakukan di service memakai `groupProduct`, sehingga query ini sengaja
+   * mengambil seluruh grup `kel_ikan` (kardinalitasnya kecil) tanpa LIMIT.
+   *
+   * @param {Object} filters Filter aktif (tanggal, UPT, negara tujuan).
+   * @returns {Promise<object[]>} Baris `{ kel_ikan, totalNettoKg, totalNilaiRupiah }`.
+   */
+  static async getTopCommodities(filters = {}) {
+    const { conditions, replacements } = this.buildWhereClause(filters);
+
+    conditions.push("kel_ikan IS NOT NULL AND TRIM(kel_ikan) <> ''");
+
+    const rows = await ReportEksport.findAll({
+      attributes: [
+        'kel_ikan',
+        [literal('COALESCE(SUM(netto), 0)'), 'totalNettoKg'],
+        [literal('COALESCE(SUM(nilai_rupiah), 0)'), 'totalNilaiRupiah'],
+      ],
+      ...whereOptions(conditions, replacements),
+      group: ['kel_ikan'],
+      raw: true,
+    });
+
+    return Array.isArray(rows) ? rows : [];
+  }
+
+  /**
+   * Peringkat trader/eksportir berdasarkan nilai ekspor.
+   *
+   * Group by `kode_trader` + `nama_trader` agar dua entitas berbeda dengan nama
+   * sama tidak tergabung, dan perubahan nama pada kode yang sama tetap terlihat
+   * sebagai baris terpisah. Urutan mengikuti Top Destinations: nilai Rupiah
+   * terbesar lebih dulu, lalu nama/kode sebagai tie-breaker deterministik.
+   *
+   * @param {Object} filters Filter aktif (tanggal, UPT, negara tujuan).
+   * @param {number} limit Jumlah baris teratas.
+   * @returns {Promise<object[]>} Baris agregat per trader.
+   */
+  static async getTopTraders(filters = {}, limit = 5) {
+    const { conditions, replacements } = this.buildWhereClause(filters);
+
+    conditions.push("nama_trader IS NOT NULL AND TRIM(nama_trader) <> ''");
+
+    const rows = await ReportEksport.findAll({
+      attributes: [
+        'kode_trader',
+        'nama_trader',
+        [literal('COALESCE(SUM(netto), 0)'), 'totalNettoKg'],
+        [literal('COALESCE(SUM(nilai_rupiah), 0)'), 'totalNilaiRupiah'],
+        [literal('COUNT(DISTINCT nomor_aju)'), 'totalDokumenAju'],
+      ],
+      ...whereOptions(conditions, replacements),
+      group: ['kode_trader', 'nama_trader'],
+      order: [
+        [literal('totalNilaiRupiah'), 'DESC'],
+        ['nama_trader', 'ASC'],
+        ['kode_trader', 'ASC'],
+      ],
+      limit: Math.max(1, parseInt(limit, 10) || 5),
+      raw: true,
+    });
+
+    return Array.isArray(rows) ? rows : [];
+  }
+
+  /**
    * Analisis komoditas: rasio asal (tawar/laut), peruntukan (konsumsi), top kelompok ikan.
    */
   static async getCommodityAnalytics(filters = {}) {

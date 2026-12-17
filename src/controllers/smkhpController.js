@@ -74,6 +74,25 @@ class ExportController {
   }
 
   /**
+   * GET Top Commodities & Traders
+   */
+  static async getTopCommoditiesTraders(req, res, next) {
+    try {
+      const query = scopedUptQuery(req.user, req.query);
+      const limit = Math.min(20, Math.max(1, parseInt(query.limit, 10) || 5));
+
+      const data = await ExportService.getTopCommoditiesTraders(
+        ExportController.#buildFilters(req),
+        limit,
+      );
+
+      return sendResponse(res, 200, 'Top komoditas dan trader berhasil diambil.', data);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
    * GET Commodity Analytics
    */
   static async getCommodityAnalytics(req, res, next) {
