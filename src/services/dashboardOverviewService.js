@@ -14,8 +14,11 @@ function identity(row, labels, cityMappings) {
       {key:'unmapped-city:' + raw,label:'Primer - Kota belum dipetakan ' + (raw || 'tidak diketahui')};
   }
   if (row.source === 'kapal') return { key: 'kapal:' + raw, label: 'Kapal ? ' + (raw || 'UPT inspeksi tidak diketahui') };
-  // Alias Jakarta hanya berlaku pada transaksi ekspor, bukan klaim kode SKP/HACCP.
-  const code = row.source === 'ekspor' ? normalizeUptCode(raw) : raw;
+  // Alias Jakarta dan kode dua digit tanpa `.0` berlaku pada transaksi ekspor
+  // dan SKP; HACCP masih memakai nama UPT apa adanya.
+  const code = row.source === 'ekspor' || row.source === 'skp'
+    ? normalizeUptCode(raw) ?? raw
+    : raw;
   return { key: 'upt:' + code, label: labels.get(code) || 'UPT ' + (code || 'tidak diketahui') };
 }
 

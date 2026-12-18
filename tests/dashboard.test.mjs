@@ -37,8 +37,8 @@ const PrimerRepository=(await import('../src/repositories/primerRepository.js'))
 await assert.rejects(PrimerRepository.getAggregatedSummary({uptId:'15.0'}),/Scope kota wajib/);
 const data=await DashboardService.getOverviewMetrics({uptId:'15.0',startDate:'2025-01-01',endDate:'2026-12-31'});
 assert.deepEqual(data.monthlyTrends,[{month:'2025-01',ekspor:2,pascaPanen:8,primer:2},{month:'2026-01',ekspor:3,pascaPanen:12,primer:3}]);
-// SKP tidak punya kolom UPT → distribution SKP dikosongkan. pascaPanen = ekspor(5) + haccp(5) + spdi(5) = 15
-assert.deepEqual(data.uptDistribution,[{namaUpt:'Jakarta',ekspor:5,pascaPanen:15,primer:5,grandTotal:25}]);
+// SKP kini punya kolom kode_upt sehingga distribusinya ikut menambah 5 pada pascaPanen.
+assert.deepEqual(data.uptDistribution,[{namaUpt:'Jakarta',ekspor:5,pascaPanen:20,primer:5,grandTotal:30}]);
 assert.equal(data.recentActivities.length,5); // SMKHP feed dua pilar dideduplikasi; SPDI feed terpisah.
 assert.equal(new Set(data.recentActivities.map(x=>x.id)).size,5);
 assert.equal(data.summaryKpi.primer.totalSertifikat,5);
@@ -49,11 +49,21 @@ assert.equal(data.scope.kapalIncluded,false);
 assert.ok(!globalThis.dashboardQueries.some(q=>q.sql.includes('tb_cbib_kapal')));
 for(const q of globalThis.dashboardQueries){
  if(q.sql.includes('tr_laporan_primer_export')){assert.match(q.sql,/LEFT\(kd_daerah, 4\) IN/);assert.equal(q.options.replacements.primerCity0,'3101');}
- // SKP distribution dikosongkan (noUptColumn), jadi tidak ada query GROUP BY kode_upt.
- // Hanya summary/monthly/activities yang dieksekusi untuk SKP.
- const isSkpActivities = q.sql.includes('tb_skp_paska') && q.sql.includes('nomor_skp AS recordId');
- const isSkpSummary = q.sql.includes('tb_skp_paska') && q.sql.includes('COUNT(*) AS total') && q.sql.includes('berlaku');
- if(isSkpActivities){assert.match(q.sql,/nomor_skp AS recordId/);assert.match(q.sql,/'skp' AS unitKey/);}
+ const isSkp = q.sql.includes('tb_skp_paska');
+ if(isSkp){
+  assert.match(q.sql,/kode_upt IN/);
+  const values=Object.values(q.options.replacements);
+  assert.ok(values.includes('15.0'));
+  assert.ok(values.includes('01.00'));
+  assert.ok(values.includes('15'));
+  assert.ok(values.includes('01'));
+  assert.ok(!values.includes('47.0'));
+ }
+ const isSkpActivities = isSkp && q.sql.includes('nomor_skp AS recordId');
+ const isSkpDistribution = isSkp && q.sql.includes('kode_upt AS unitKey') && q.sql.includes('GROUP BY kode_upt');
+ const isSkpSummary = isSkp && q.sql.includes('COUNT(*) AS total') && q.sql.includes('berlaku');
+ if(isSkpActivities){assert.match(q.sql,/nomor_skp AS recordId/);assert.match(q.sql,/kode_upt AS unitKey/);}
+ if(isSkpDistribution){assert.match(q.sql,/kode_upt AS unitKey/);assert.match(q.sql,/COUNT\(\*\) AS total/);}
  if(isSkpSummary){assert.match(q.sql,/berlaku/);}
  if(q.sql.includes('vw07_sertifikasi')){assert.match(q.sql,/kd_unit = :upt/);assert.match(q.sql,/\bOR\b/);assert.equal(q.options.replacements.upt,'15.0');}
  assert.ok(!q.sql.includes("'15.0'"));

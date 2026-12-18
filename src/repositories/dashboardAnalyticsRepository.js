@@ -24,11 +24,9 @@ import { AppError } from '../errors/appError.js';
  */
 const SOURCES = {
   ekspor: { model: ReportEksport, date: 'tanggal_smkhp', unit: 'kode_upt', id: 'nomor_aju', applicant: 'nama_trader', module: 'Ekspor', service: 'SMKHP', aliases: true },
-  // tb_skp_paska TIDAK memiliki kolom UPT (tidak ada kd_unit, kode_upt, id_upt).
-  // Kolom yang ada: id, nama_upi, nib, provinsi_id, provinsi, regency_id, kota_kabupaten, ...
-  // Flag noUptColumn=true menandakan bahwa mode distribution/activities harus dihentikan
-  // atau menggunakan nilai konstan, karena tidak bisa GROUP BY kolom UPT.
-  skp: { model: TbSkpPaska, date: 'tanggal_terbit', unit: null, id: 'nomor_skp', applicant: 'nama_upi', module: 'Pasca Panen', service: 'SKP', noUptColumn: true },
+  // tb_skp_paska menyimpan kode UPT pada kolom `kode_upt` (bukan `kd_unit`).
+  // Alias ekspansi dipakai agar `01.0`/`01.00` ikut terpilih sebagai `15.0`.
+  skp: { model: TbSkpPaska, date: 'tanggal_terbit', unit: 'kode_upt', id: 'nomor_skp', applicant: 'nama_upi', module: 'Pasca Panen', service: 'SKP', aliases: true },
   // HACCP view (vw07_sertifikasi) menggunakan kolom `upt` untuk tampilan/GROUP BY,
   // dan `kd_unit`/`id_upt` untuk filter WHERE (lihat haccpRepository.js).
   haccp: { model: Vw07Sertifikasi, date: 'tgl_terbit', unit: 'upt', whereUnit: '(kd_unit = :upt OR id_upt = :upt)', id: 'no_haccp', applicant: 'upi_name', module: 'Pasca Panen', service: 'HACCP' },
@@ -86,10 +84,6 @@ function whereFor(source, filters, replacements) {
     // Kapal sekarang mendukung filter UPT via kd_upt (dengan alias ekspansi).
     // cityScope tetap tidak didukung untuk kapal.
     if (filters.cityScope) throw new AppError('Pemetaan kota untuk kapal belum tersedia', 403);
-  } else if (source.noUptColumn) {
-    // SKP tidak punya kolom UPT — tidak bisa difilter by uptId.
-    // Jika caller mengirim uptId, abaikan (atau bisa throw error bila ingin strict).
-    // Di sini kita abaikan agar tidak crash; filter UPT hanya berlaku untuk source lain.
   } else if (filters.uptId) {
     if (source.aliases) {
       const clause = buildInClause(expandUptCodeFilter(filters.uptId), 'upt', replacements);
@@ -163,10 +157,6 @@ export default class DashboardAnalyticsRepository {
       order.push([literal('month'), 'ASC']);
     }
     if (mode === 'distribution') {
-      // Source tanpa kolom UPT (SKP) → kembalikan array kosong karena tidak bisa GROUP BY UPT
-      if (source.noUptColumn) {
-        return [];
-      }
       attributes.push([literal(source.unit), 'unitKey']);
       attributes.push([literal('COUNT(*)'), 'total']);
       group.push(literal(source.unit));
@@ -175,10 +165,7 @@ export default class DashboardAnalyticsRepository {
     if (mode === 'activities') {
       attributes.push([literal(source.id), 'recordId']);
       attributes.push([literal(source.applicant), 'applicant']);
-      // Source tanpa kolom UPT → gunakan nama service sebagai unitKey konstan.
-      // `sourceName` sudah dijamin berupa kunci SOURCES oleh guard di atas,
-      // sehingga aman disuntikkan sebagai literal string.
-      attributes.push(source.noUptColumn ? [literal("'" + sourceName + "'"), 'unitKey'] : [literal(source.unit), 'unitKey']);
+      attributes.push([literal(source.unit), 'unitKey']);
       attributes.push([literal(source.date), 'date']);
       order.push([literal(source.date), 'DESC'], [literal(source.id), 'DESC']);
       limit = 10;

@@ -34,7 +34,16 @@ for(const q of globalThis.securityQueries){assert.match(q.sql,/kd_unit = :upt/);
 globalThis.securityQueries.length=0;
 const SkpService = (await import('../src/services/skpService.js')).default;
 await SkpService.getSummaryMetrics(scoped); await SkpService.getMonthlyTrends(scoped); await SkpService.getDistribution(scoped); await SkpService.getTableList(scoped);
-for(const q of globalThis.securityQueries){assert.match(q.sql,/kd_unit = :kdUnit/);assert.equal(q.options.replacements.kdUnit,'15.0');}
+for(const q of globalThis.securityQueries){
+ assert.match(q.sql,/TRIM\(kode_upt\) IN/);
+ const values=Object.values(q.options.replacements);
+ assert.ok(values.includes('15.0'));
+ assert.ok(values.includes('01.00'));
+ assert.ok(values.includes('15'));
+ assert.ok(values.includes('01'));
+ assert.ok(!values.includes('47.0'));
+ assert.ok(!q.sql.includes("'15.0'"));
+}
 globalThis.securityQueries.length=0;
 const SpdiPascaService = (await import('../src/services/spdiPasca.service.js')).default;
 await SpdiPascaService.getDashboardData(scoped); await SpdiPascaService.getUnitList(scoped);

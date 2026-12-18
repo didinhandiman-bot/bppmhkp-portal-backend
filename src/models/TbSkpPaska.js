@@ -49,6 +49,12 @@ export default function initTbSkpPaska(sequelize) {
         type: DataTypes.STRING(4),
         allowNull: true,
       },
+      // Diisi dari hc.tb_kota.KODE_UPT (dibersihkan dari suffix '.0'), dengan
+      // fallback mode provinsi_id untuk baris yang tidak cocok di tb_kota.
+      kode_upt: {
+        type: DataTypes.STRING(20),
+        allowNull: true,
+      },
       kota_kabupaten: {
         type: DataTypes.STRING(100),
         allowNull: true,
@@ -104,6 +110,12 @@ export default function initTbSkpPaska(sequelize) {
       tableName: 'tb_skp_paska',
       timestamps: false,
       freezeTableName: true,
+      indexes: [
+        {
+          name: 'idx_kode_upt',
+          fields: ['kode_upt'],
+        },
+      ],
     }
   );
 

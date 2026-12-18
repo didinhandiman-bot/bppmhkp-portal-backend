@@ -5,6 +5,7 @@ import {
   buildSkalaUsahaCase,
   getYearRange,
 } from '../utils/skpGrouping.js';
+import { buildInClause, expandUptCodeFilter } from '../utils/uptCode.js';
 
 /**
  * Repository Modul SKP (Sertifikasi Kelayakan Pengolahan) - Pasca Panen.
@@ -87,8 +88,13 @@ class SkpRepository {
     const replacements = { rangeStart: range.start, rangeEnd: range.endNext };
 
     if (filter.kdUnit) {
-      conditions.push(`${alias}kd_unit = :kdUnit`);
-      replacements.kdUnit = filter.kdUnit;
+      // `tb_skp_paska` menyimpan kode UPT pada kolom `kode_upt`. Pakai
+      // ekspansi alias agar filter `15.0` tetap menangkap baris `01.0`/`01.00`.
+      const uptCodes = expandUptCodeFilter(filter.kdUnit);
+      const uptInClause = buildInClause(uptCodes, 'skpUpt', replacements);
+      if (uptInClause) {
+        conditions.push(`TRIM(${alias}kode_upt) IN (${uptInClause})`);
+      }
     }
 
     if (filter.provinsiId) {

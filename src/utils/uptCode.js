@@ -74,7 +74,9 @@ export function normalizeUptCode(value) {
   if (code === '') {
     return null;
   }
-  return UPT_CODE_ALIASES.get(code) ?? code;
+  // Sebagian tabel menyimpan kode dua digit tanpa desimal (`15`, `04`).
+  const expanded = /^\d{2}$/.test(code) ? `${code}.0` : code;
+  return UPT_CODE_ALIASES.get(expanded) ?? expanded;
 }
 
 /**
@@ -106,16 +108,25 @@ export function expandUptCodeFilter(value) {
     return [];
   }
 
-  const canonical = UPT_CODE_ALIASES.get(raw) ?? raw;
-  const codes = [canonical];
+  const canonical = normalizeUptCode(raw) ?? raw;
+  const codes = new Set([canonical]);
 
   for (const [alias, target] of UPT_CODE_ALIASES) {
-    if (target === canonical && !codes.includes(alias)) {
-      codes.push(alias);
+    if (target === canonical) {
+      codes.add(alias);
     }
   }
 
-  return codes;
+  // Tabel seperti `tb_skp_paska` menyimpan kode dua digit tanpa `.0`
+  // (`15`, `04`); sertakan bentuk ringkasnya agar filter tetap satu kelompok.
+  for (const code of [...codes]) {
+    const compact = code.replace(/\.0+$/, '');
+    if (compact !== '' && compact !== code) {
+      codes.add(compact);
+    }
+  }
+
+  return [...codes];
 }
 
 /**

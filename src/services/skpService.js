@@ -6,6 +6,7 @@ import {
   getDefaultYear,
   sanitizeLabel,
 } from '../utils/skpGrouping.js';
+import { normalizeUptCode } from '../utils/uptCode.js';
 
 /**
  * Service Modul SKP (Sertifikasi Kelayakan Pengolahan) - Pasca Panen.
@@ -49,9 +50,19 @@ class SkpService {
       ? year
       : getDefaultYear();
 
+    const rawUpt =
+      query.kd_upt ??
+      query.kode_upt ??
+      query.kd_unit ??
+      query.kdUnit ??
+      query.uptId ??
+      null;
+
     const filter = {
       year: safeYear,
-      kdUnit: query.kd_unit || query.kdUnit || query.kd_upt || query.uptId || null,
+      // SKP menyimpan UPT pada kolom `kode_upt`; nilai dari query dinormalkan
+      // agar alias `01.0`/`01.00` tetap menjadi `15.0`.
+      kdUnit: normalizeUptCode(rawUpt),
       provinsiId: query.provinsiId ? String(query.provinsiId).trim() : null,
       skalaUsaha: null,
       peringkat: null,
