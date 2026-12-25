@@ -12,6 +12,40 @@ import {
 /** Prefix placeholder untuk filter kode UPT. */
 const UPT_CODE_PARAM_PREFIX = 'uptCode';
 
+/** Kolom ringkas untuk tabel transaksi ekspor (tanpa kolom alamat/panjang). */
+const TRANSACTION_SUMMARY_ATTRIBUTES = [
+  'id',
+  'nomor_aju',
+  'no_hc',
+  'tanggal_smkhp',
+  'nama_trader',
+  'nama_upi',
+  'kel_ikan',
+  'nm_dagang',
+  'negara_tujuan',
+  'netto',
+  'nilai_rupiah',
+  'kurs_usd',
+  'kode_upt',
+  'nama_upt',
+];
+
+/**
+ * Menambahkan kondisi pencarian bebas ke daftar kondisi WHERE.
+ * Seluruh nilai tetap lewat `replacements`; tidak ada interpolasi input.
+ */
+function addSearchCondition(conditions, replacements, search) {
+  const keyword = String(search ?? '').trim();
+  if (keyword === '') return;
+
+  replacements.search = `%${keyword}%`;
+  conditions.push(
+    '((nomor_aju LIKE :search) OR (no_hc LIKE :search)' +
+      ' OR (nama_upi LIKE :search) OR (nama_trader LIKE :search)' +
+      ' OR (kel_ikan LIKE :search) OR (nm_dagang LIKE :search) OR (nm_latin LIKE :search))'
+  );
+}
+
 /**
  * Rakit kondisi (tanpa kata kunci `WHERE`) menjadi opsi `where` + `replacements`
  * siap pakai pada `Model.findAll`.
@@ -62,11 +96,26 @@ class ExportRepository {
     return text;
   }
 
+  static nextDateBoundary(value) {
+    const text = String(value ?? '').trim();
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+    if (!match) return null;
+
+    const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1));
+    if (Number.isNaN(date.getTime())) return null;
+
+    const yyyy = String(date.getUTCFullYear()).padStart(4, '0');
+    const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(date.getUTCDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd} 00:00:00`;
+  }
+
   /**
    * Helper: menyusun kondisi WHERE secara dinamis berdasarkan filters.
    *
-   * Rentang tanggal memakai `tanggal_smkhp BETWEEN :startDate AND :endDate`
-   * supaya pemindaian memanfaatkan indeks `idx_tanggal_smkhp` yang sudah ada.
+   * Rentang tanggal memakai `tanggal_smkhp >= :startDate` dan
+   * `tanggal_smkhp < :endDateExclusive` (batas atas eksklusif hari berikutnya)
+   * agar SARGable dan tetap mencakup seluruh waktu pada `endDate`.
    *
    * Filter UPT punya dua jalur:
    * - `kd_upt` (utama): dicocokkan pada kolom `kode_upt`. Nilainya dilewatkan
@@ -84,16 +133,20 @@ class ExportRepository {
     const conditions = [];
     const replacements = {};
 
-    if (filters.startDate && filters.endDate) {
-      conditions.push('tanggal_smkhp BETWEEN :startDate AND :endDate');
-      replacements.startDate = this.normalizeDateBoundary(filters.startDate, 'start');
-      replacements.endDate = this.normalizeDateBoundary(filters.endDate, 'end');
-    } else if (filters.startDate) {
+    if (filters.startDate) {
       conditions.push('tanggal_smkhp >= :startDate');
       replacements.startDate = this.normalizeDateBoundary(filters.startDate, 'start');
-    } else if (filters.endDate) {
-      conditions.push('tanggal_smkhp <= :endDate');
-      replacements.endDate = this.normalizeDateBoundary(filters.endDate, 'end');
+    }
+
+    if (filters.endDate) {
+      const exclusiveEnd = this.nextDateBoundary(filters.endDate);
+      if (exclusiveEnd) {
+        conditions.push('tanggal_smkhp < :endDateExclusive');
+        replacements.endDateExclusive = exclusiveEnd;
+      } else {
+        conditions.push('tanggal_smkhp <= :endDate');
+        replacements.endDate = this.normalizeDateBoundary(filters.endDate, 'end');
+      }
     }
 
     // Filter UPT berbasis kode: `kd_upt` (alias `kode_upt` juga diterima).
@@ -137,35 +190,51 @@ class ExportRepository {
   static async getKpiSummary(filters = {}) {
     const { conditions, replacements } = this.buildWhereClause(filters);
 
-    const rows = await ReportEksport.findAll({
-      attributes: [
-        [literal('COALESCE(SUM(nilai_rupiah), 0)'), 'totalNilaiRupiah'],
-        [literal('COALESCE(SUM( CASE WHEN kurs_usd IS NOT NULL AND kurs_usd > 0 THEN nilai_rupiah / kurs_usd ELSE 0 END ), 0)'), 'totalNilaiUsd'],
-        [literal('COALESCE(SUM(netto), 0)'), 'totalNettoKg'],
-        [literal('COUNT(DISTINCT nomor_aju)'), 'totalDokumenAju'],
-        [literal('COUNT(DISTINCT no_hc)'), 'totalSertifikatHc'],
-        [literal('COUNT(DISTINCT nama_upi)'), 'totalUpiAktif'],
-        [literal('COUNT(DISTINCT nama_trader)'), 'totalTraderAktif'],
-        [literal('COUNT(DISTINCT negara_tujuan)'), 'totalNegaraTujuan'],
-      ],
-      ...whereOptions(conditions, replacements),
-      raw: true,
-    });
+    const [sumRows, ajuRows, upiRows, traderRows, negaraRows] = await Promise.all([
+      ReportEksport.findAll({
+        attributes: [
+          [literal('COALESCE(SUM(nilai_rupiah), 0)'), 'totalNilaiRupiah'],
+          [literal('COALESCE(SUM( CASE WHEN kurs_usd IS NOT NULL AND kurs_usd > 0 THEN nilai_rupiah / kurs_usd ELSE 0 END ), 0)'), 'totalNilaiUsd'],
+          [literal('COALESCE(SUM(netto), 0)'), 'totalNettoKg'],
+        ],
+        ...whereOptions(conditions, { ...replacements }),
+        raw: true,
+      }),
+      ReportEksport.findAll({
+        attributes: [[literal('COUNT(DISTINCT nomor_aju)'), 'totalDokumenAju']],
+        ...whereOptions(conditions, { ...replacements }),
+        raw: true,
+      }),
+      ReportEksport.findAll({
+        attributes: [[literal('COUNT(DISTINCT nama_upi)'), 'totalUpiAktif']],
+        ...whereOptions(conditions, { ...replacements }),
+        raw: true,
+      }),
+      ReportEksport.findAll({
+        attributes: [[literal('COUNT(DISTINCT nama_trader)'), 'totalTraderAktif']],
+        ...whereOptions(conditions, { ...replacements }),
+        raw: true,
+      }),
+      ReportEksport.findAll({
+        attributes: [[literal('COUNT(DISTINCT negara_tujuan)'), 'totalNegaraTujuan']],
+        ...whereOptions(conditions, { ...replacements }),
+        raw: true,
+      }),
+    ]);
 
-    if (!Array.isArray(rows) || rows.length === 0) {
-      return {
-        totalNilaiRupiah: 0,
-        totalNilaiUsd: 0,
-        totalNettoKg: 0,
-        totalDokumenAju: 0,
-        totalSertifikatHc: 0,
-        totalUpiAktif: 0,
-        totalTraderAktif: 0,
-        totalNegaraTujuan: 0,
-      };
-    }
+    const sums = (Array.isArray(sumRows) && sumRows[0]) || {};
+    const totalDokumenAju = Number((Array.isArray(ajuRows) && ajuRows[0]?.totalDokumenAju) || 0);
 
-    return rows[0];
+    return {
+      totalNilaiRupiah: sums.totalNilaiRupiah ?? 0,
+      totalNilaiUsd: sums.totalNilaiUsd ?? 0,
+      totalNettoKg: sums.totalNettoKg ?? 0,
+      totalDokumenAju,
+      totalSertifikatHc: totalDokumenAju,
+      totalUpiAktif: Number((Array.isArray(upiRows) && upiRows[0]?.totalUpiAktif) || 0),
+      totalTraderAktif: Number((Array.isArray(traderRows) && traderRows[0]?.totalTraderAktif) || 0),
+      totalNegaraTujuan: Number((Array.isArray(negaraRows) && negaraRows[0]?.totalNegaraTujuan) || 0),
+    };
   }
 
   /**
@@ -287,23 +356,64 @@ class ExportRepository {
   }
 
   /**
-   * Tren pergerakan bulanan.
+   * Menentukan granularitas tren dari rentang tanggal filter.
+   *
+   * - `daily` bila `startDate` dan `endDate` berada pada tahun & bulan yang sama.
+   * - `monthly` untuk rentang lintas bulan/tahun atau bila tanggal tidak lengkap.
+   *
+   * @param {Object} filters Filter aktif (`startDate`, `endDate`).
+   * @returns {'daily'|'monthly'} Granularitas pengelompokan tren.
+   */
+  static resolveTrendGranularity(filters = {}) {
+    const datePattern = /^(\d{4})-(\d{2})-\d{2}$/;
+    const start = datePattern.exec(String(filters.startDate ?? '').trim());
+    const end = datePattern.exec(String(filters.endDate ?? '').trim());
+
+    if (start && end && start[1] === end[1] && start[2] === end[2]) {
+      return 'daily';
+    }
+
+    return 'monthly';
+  }
+
+  /**
+   * Tren pergerakan bulanan atau harian.
+   *
+   * Mode `daily` dipakai saat rentang filter berada dalam satu bulan kalender;
+   * agregasi dikelompokkan per tanggal. Mode `monthly` mengelompokkan per
+   * tahun-bulan agar bulan yang sama pada tahun berbeda tidak tergabung.
    */
   static async getMonthlyTrends(filters = {}) {
     const { conditions, replacements } = this.buildWhereClause(filters);
+    const granularity = this.resolveTrendGranularity(filters);
+
+    if (granularity === 'daily') {
+      const dailyRows = await ReportEksport.findAll({
+        attributes: [
+          [literal("DATE_FORMAT(tanggal_smkhp, '%Y-%m-%d')"), 'tanggal'],
+          [literal('SUM(netto)'), 'totalNettoKg'],
+          [literal('SUM(nilai_rupiah)'), 'totalNilaiRupiah'],
+          [literal('COUNT(DISTINCT nomor_aju)'), 'totalDokumenHc'],
+        ],
+        ...whereOptions(conditions, replacements),
+        group: [literal("DATE_FORMAT(tanggal_smkhp, '%Y-%m-%d')")],
+        order: [[literal("DATE_FORMAT(tanggal_smkhp, '%Y-%m-%d')"), 'ASC']],
+        raw: true,
+      });
+
+      return dailyRows;
+    }
 
     const rows = await ReportEksport.findAll({
       attributes: [
+        'tahun',
         'bulan',
         [literal('SUM(netto)'), 'totalNettoKg'],
         [literal('SUM(nilai_rupiah)'), 'totalNilaiRupiah'],
-        // jika ingin menghitung total dokumen HC, gunakan COUNT(DISTINCT no_hc) di sini
-        // [literal('COUNT(DISTINCT no_hc)'), 'totalDokumenHc'],
-        // atau jika ingin menghitung total dokumen Aju, gunakan COUNT(DISTINCT nomor_aju) di sini
         [literal('COUNT(DISTINCT nomor_aju)'), 'totalDokumenHc'],
       ],
       ...whereOptions(conditions, replacements),
-      group: ['bulan'],
+      group: ['tahun', 'bulan'],
       order: [[literal('MIN(tanggal_smkhp)'), 'ASC']],
       raw: true,
     });
@@ -456,9 +566,9 @@ class ExportRepository {
   /**
    * Cache sederhana untuk total record (COUNT).
    *
-   * `COUNT(DISTINCT nomor_aju)` menyentuh ratusan ribu baris dan hasilnya jarang
-   * berubah, sedangkan nilainya dibutuhkan pada setiap pergantian halaman.
-   * Cache berbasis TTL ini menghindari pengulangan pemindaian penuh.
+   * `COUNT(*)` menyentuh ratusan ribu baris dan hasilnya jarang berubah,
+   * sedangkan nilainya dibutuhkan pada setiap pergantian halaman. Cache
+   * berbasis TTL ini menghindari pengulangan pemindaian penuh.
    */
   static #countCache = new Map();
 
@@ -490,33 +600,64 @@ class ExportRepository {
   }
 
   /**
+   * Ambil satu transaksi lengkap berdasarkan primary key `id`.
+   * Filter scope UPT ikut diterapkan agar non-nasional tidak dapat membaca
+   * transaksi unit lain hanya dengan menebak ID.
+   */
+  static async getTransactionById(id, filters = {}) {
+    const { conditions, replacements } = this.buildWhereClause(filters);
+    conditions.push('id = :transactionId');
+    replacements.transactionId = id;
+
+    const row = await ReportEksport.findOne({
+      ...whereOptions(conditions, replacements),
+      raw: true,
+    });
+
+    return row ?? null;
+  }
+
+  /**
+   * Ambil semua transaksi untuk export Excel secara keyset per `id`.
+   * Keyset menghindari OFFSET besar dan tidak memuat ratusan ribu baris ke
+   * memori sekaligus. `afterId` adalah id terakhir batch sebelumnya (0 untuk
+   * batch pertama), dan `id` naik agar deterministik.
+   */
+  static async getTransactionsForExport(filters = {}, { afterId = 0, limit = 1000, search = '' } = {}) {
+    const { conditions, replacements } = this.buildWhereClause(filters);
+    addSearchCondition(conditions, replacements, search);
+
+    conditions.push('id > :afterId');
+    replacements.afterId = Number.isSafeInteger(Number(afterId)) ? Number(afterId) : 0;
+
+    const batchSize = Math.min(5000, Math.max(1, parseInt(limit, 10) || 1000));
+    const rows = await ReportEksport.findAll({
+      ...whereOptions(conditions, replacements),
+      order: [['id', 'ASC']],
+      limit: batchSize,
+      raw: true,
+    });
+
+    return Array.isArray(rows) ? rows : [];
+  }
+
+  /**
    * Daftar log pengajuan tabular dengan paginasi dan pencarian.
    *
-   * Optimasi (Siklus 4 lanjutan):
+   * Optimasi:
    * - `SELECT DISTINCT` dihapus: tabel menyimpan satu baris per item komoditas
    *   (satu nomor dokumen bisa memiliki puluhan baris), sehingga DISTINCT pada
-   *   seluruh kolom memaksa `Using temporary; Using filesort` atas 346k baris
-   *   tanpa menghilangkan duplikat nyata secara bermakna.
-   * - `ORDER BY` dibuat deterministik dengan tiebreaker `nomor_aju DESC`,
-   *   didukung indeks `idx_tanggal_smkhp (tanggal_smkhp DESC, nomor_aju DESC)`
-   *   sehingga pengurutan terbaca langsung dari indeks (tanpa filesort).
-   * - `COUNT` dipisahkan dari query data, dijalankan paralel, dan di-cache TTL.
+   *   seluruh kolom memaksa `Using temporary; Using filesort` tanpa
+   *   menghilangkan duplikat nyata secara bermakna.
+   * - Hanya kolom ringkas yang diambil agar payload tabel tetap kecil.
+   * - `ORDER BY` dibuat deterministik dengan tiebreaker `id DESC`, sehingga
+   *   baris dengan tanggal sama tidak berpindah antarhalaman.
+   * - `COUNT(*)` dipisahkan dari query data, dijalankan paralel, dan di-cache
+   *   TTL agar konsisten dengan jumlah baris yang dipaginasi.
    */
   static async getTransactions(filters, { page = 1, limit = 10, search = '' } = {}) {
     const { conditions, replacements } = this.buildWhereClause(filters);
-
-    // Search condition.
-    // Mencakup eksportir/UPI serta komoditas ikan, sesuai placeholder pada
-    // kolom pencarian di UI ("Cari eksportir atau komoditas ikan...").
-    if (search && String(search).trim() !== '') {
-      const likeSearch = `%${String(search).trim()}%`;
-      replacements.search = likeSearch;
-      conditions.push(
-        '((nomor_aju LIKE :search) OR (no_hc LIKE :search)' +
-        ' OR (nama_upi LIKE :search) OR (nama_trader LIKE :search)' +
-        ' OR (kel_ikan LIKE :search) OR (nm_dagang LIKE :search) OR (nm_latin LIKE :search))'
-      );
-    }
+    addSearchCondition(conditions, replacements, search);
 
     const offset = (page - 1) * limit;
 
@@ -529,7 +670,7 @@ class ExportRepository {
     const countPromise = cachedTotal !== null
       ? Promise.resolve(cachedTotal)
       : ReportEksport.findAll({
-          attributes: [[literal('COUNT(DISTINCT nomor_aju)'), 'total']],
+          attributes: [[literal('COUNT(*)'), 'total']],
           ...whereOptions(conditions, replacements),
           raw: true,
         }).then((rows) => {
@@ -538,10 +679,11 @@ class ExportRepository {
           return total;
         });
 
-    // Query data: tanpa DISTINCT, urutan deterministik, memanfaatkan indeks.
+    // Query data: tanpa DISTINCT, urutan deterministik, kolom ringkas.
     const dataPromise = ReportEksport.findAll({
+      attributes: TRANSACTION_SUMMARY_ATTRIBUTES,
       ...whereOptions(conditions, replacements),
-      order: [['tanggal_smkhp', 'DESC'], ['nomor_aju', 'DESC']],
+      order: [['tanggal_smkhp', 'DESC'], ['id', 'DESC']],
       limit,
       offset,
       raw: true,
@@ -557,7 +699,7 @@ class ExportRepository {
         total: totalRecords,
         page,
         limit,
-        totalPages: Math.ceil(totalRecords / limit),
+        totalPages: Math.max(1, Math.ceil(totalRecords / limit)),
         countCached: cachedTotal !== null,
       },
     };

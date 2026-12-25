@@ -1,4 +1,5 @@
 import { scopedUptQuery } from '../utils/uptScope.js';
+import { AppError } from '../errors/appError.js';
 import ExportService from '../services/smkhpService.js';
 import ExportMatrixService from '../services/smkhpMatrixService.js';
 import { sendResponse } from '../utils/apiResponse.js';
@@ -212,6 +213,70 @@ class ExportController {
       );
 
       return sendResponse(res, 200, 'Daftar transaksi berhasil diambil.', result.data, result.meta);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * GET /transactions/export — unduh transaksi sesuai filter sebagai `.xlsx`.
+   */
+  static async exportTransactions(req, res, next) {
+    try {
+      const query = scopedUptQuery(req.user, req.query);
+      const search = typeof query.search === 'string' ? query.search.trim() : '';
+
+      const { stream, filename } = await ExportService.createTransactionsExportStream(
+        ExportController.#buildFilters(req),
+        { search }
+      );
+
+      res.status(200);
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+
+      res.on('close', () => {
+        if (!stream.destroyed) stream.destroy();
+      });
+      stream.on('error', (error) => {
+        if (!res.headersSent) {
+          next(error);
+          return;
+        }
+        if (!res.writableEnded) res.destroy(error);
+      });
+
+      stream.pipe(res);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * GET /transactions/:id — detail lengkap satu transaksi dalam scope UPT.
+   */
+  static async getTransactionDetail(req, res, next) {
+    try {
+      const rawId = String(req.params.id ?? '').trim();
+      if (!/^[1-9]\d*$/.test(rawId)) {
+        throw new AppError('ID transaksi tidak valid', 400);
+      }
+
+      const id = Number(rawId);
+      if (!Number.isSafeInteger(id)) {
+        throw new AppError('ID transaksi tidak valid', 400);
+      }
+
+      const data = await ExportService.getTransactionDetail(
+        id,
+        ExportController.#buildFilters(req)
+      );
+
+      return sendResponse(res, 200, 'Detail transaksi berhasil diambil.', data);
     } catch (error) {
       next(error);
     }

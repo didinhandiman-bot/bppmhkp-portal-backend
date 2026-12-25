@@ -71,10 +71,23 @@ router.get('/top-products-by-destination', ExportController.getTopProductsByDest
 router.get('/top-destinations-by-product', ExportController.getTopDestinationsByProduct);
 
 /**
- * GET /api/v1/exports/transactions
- * Daftar log pengajuan dengan paginasi & pencarian
+ * GET /api/v1/pascapanen/smkhp/transactions
+ * Daftar transaksi ringkas dengan paginasi & pencarian
  * Query params: page, limit, search, startDate, endDate, kd_upt, negara_tujuan
  */
 router.get('/transactions', ExportController.getTransactions);
+
+/**
+ * GET /api/v1/pascapanen/smkhp/transactions/export
+ * Unduh transaksi sesuai filter aktif sebagai berkas Excel (.xlsx).
+ * Didaftarkan sebelum `/:id` agar "export" tidak ditafsirkan sebagai ID.
+ */
+router.get('/transactions/export', ExportController.exportTransactions);
+
+/**
+ * GET /api/v1/pascapanen/smkhp/transactions/:id
+ * Detail lengkap satu transaksi dalam scope UPT pengguna.
+ */
+router.get('/transactions/:id', ExportController.getTransactionDetail);
 
 export default router;

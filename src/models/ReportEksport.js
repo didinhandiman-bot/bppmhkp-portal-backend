@@ -4,9 +4,15 @@ export default function init(sequelize) {
   const ReportEksport = sequelize.define(
     'ReportEksport',
     {
+      id: {
+        type: DataTypes.BIGINT,
+        allowNull: false,
+        primaryKey: true,
+        autoIncrement: true,
+      },
       nomor_aju: {
         type: DataTypes.STRING(50),
-        primaryKey: true,
+        allowNull: false,
       },
       kode_upt: {
         type: DataTypes.STRING(7),
@@ -140,7 +146,6 @@ export default function init(sequelize) {
       },
       id_ikan: {
         type: DataTypes.STRING(45),
-        primaryKey: true,
         allowNull: false,
       },
       nm_dagang: {
@@ -242,8 +247,33 @@ export default function init(sequelize) {
     {
       tableName: 'tr_report_ekspor',
       timestamps: false,
+      freezeTableName: true,
       charset: 'utf8mb4',
       collate: 'utf8mb4_unicode_ci',
+      indexes: [
+        { name: 'idx_report_ekspor_tgl_upt', fields: ['tanggal_smkhp', 'kode_upt'] },
+        { name: 'idx_report_ekspor_upt_tgl', fields: ['kode_upt', 'tanggal_smkhp'] },
+        { name: 'idx_report_ekspor_tgl', fields: ['tanggal_smkhp'] },
+        { name: 'idx_report_ekspor_negara_tgl', fields: ['negara_tujuan', 'tanggal_smkhp'] },
+        { name: 'idx_report_ekspor_metrics', fields: ['tanggal_smkhp', 'kode_upt', 'nilai_rupiah', 'kurs_usd', 'netto'] },
+        { name: 'idx_report_ekspor_upi_tgl', fields: ['nama_upi', 'tanggal_smkhp', 'kode_upt'] },
+        {
+          name: 'idx_report_ekspor_month_cover',
+          fields: ['tanggal_smkhp', 'kode_upt', 'tahun', 'bulan', 'nomor_aju', 'netto', 'nilai_rupiah'],
+        },
+        {
+          name: 'idx_report_ekspor_dest_cover',
+          fields: ['tanggal_smkhp', 'kode_upt', 'kode_negara_partner', 'negara_tujuan', 'nilai_rupiah', 'netto'],
+        },
+        {
+          name: 'idx_report_ekspor_comm_group',
+          fields: ['kel_ikan', 'tanggal_smkhp', 'kode_upt', 'nilai_rupiah', 'netto'],
+        },
+        {
+          name: 'idx_report_ekspor_trader_cover',
+          fields: ['tanggal_smkhp', 'kode_upt', 'kode_trader', 'nama_trader', 'nomor_aju', 'nilai_rupiah', 'netto'],
+        },
+      ],
     }
   );
 
